@@ -16,9 +16,7 @@ FoxyVPN lets you route Windows traffic through Firefox VPN without installing th
 - **Censorship Resistance** — uTLS fingerprinting, TLS Fragment (`record` / `packet` / `combined`), Custom Edge IP/Host, Custom SNI, DoH DNS, LAN bypass.
 - **Live Traffic Monitor & Exit IP Check** — upload/download speeds and verified exit IP.
 
-## Screenshots
 
-*(Add screenshots of the Connect / Account / Settings tabs here.)*
 
 ## Quick Start
 
