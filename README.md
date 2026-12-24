@@ -24,10 +24,13 @@ FoxyVPN lets you route Windows traffic through Firefox VPN without installing th
 
 ### 1. Get the executable
 
-**Option A — Pre-built (recommended):**
-Download the latest `FoxyVPN.exe` from the [Releases](https://github.com/mehrbarzin1384/Foxyvpnwin/releases) page and run it.
+**Option A — Portable single-file (recommended for sharing):**
+Download the latest `FoxyVPN_Portable.exe` from the [Releases](https://github.com/mehrbarzin1384/Foxyvpnwin/releases) page and run it. This is a **single self-contained file** — no Python, no installation, no extra files needed. `sing-box` is bundled inside it.
 
-**Option B — Build from source:**
+**Option B — Pre-built folder:**
+Download the latest `FoxyVPN.exe` from the [Releases](https://github.com/mehrbarzin1384/Foxyvpnwin/releases) page and run it (keep the `_internal` folder next to it).
+
+**Option C — Build from source:**
 ```powershell
 # Clone the repo
 git clone https://github.com/mehrbarzin1384/Foxyvpnwin.git
@@ -36,11 +39,18 @@ cd Foxyvpnwin
 # Install Python dependencies
 pip install -r requirements.txt   # (if a requirements file is added)
 
-# Download sing-box.exe (official binary) and place it in bin\sing-box.exe,
-# then build the standalone executable:
+# Download sing-box.exe (official binary) and place it in bin\sing-box.exe, then:
 python build_exe.py
 ```
 This packages `dist\FoxyVPN\FoxyVPN.exe` with the bundled `bin\sing-box.exe`.
+
+To build the **portable single-file** executable instead:
+```powershell
+python -m PyInstaller --noconfirm --onefile --windowed --name FoxyVPN_Portable ^
+  --add-binary "bin\sing-box.exe;bin" --paths "." --distpath Portable ^
+  --workpath build_portable --specpath "." main.py
+```
+This produces `Portable\FoxyVPN_Portable.exe`.
 
 > ⚠️ `bin\sing-box.exe` is **not** included in this repository (binary). Download the official `sing-box` Windows executable and place it at `bin\sing-box.exe` before building or running from source.
 

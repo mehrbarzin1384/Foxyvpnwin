@@ -5,8 +5,10 @@ bin/*.dll
 # Build output
 build/
 build_tmp/
+build_portable/
 dist/
 release/
+Portable/
 *.spec
 
 # Python
