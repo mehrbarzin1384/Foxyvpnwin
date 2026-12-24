@@ -4,7 +4,9 @@ bin/*.dll
 
 # Build output
 build/
+build_tmp/
 dist/
+release/
 *.spec
 
 # Python
