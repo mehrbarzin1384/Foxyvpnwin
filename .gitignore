@@ -2,6 +2,11 @@
 bin/*.exe
 bin/*.dll
 
+# Generated logo assets (tools/make_logo.py regenerates them at build time)
+assets/logo.png
+assets/logo.ico
+foxyvpn-smoke-test.log
+
 # Build output
 build/
 build_tmp/

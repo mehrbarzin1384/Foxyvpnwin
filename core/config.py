@@ -12,7 +12,7 @@ from urllib.parse import quote
 import requests
 
 APP_NAME = "FoxyVPN"
-APP_VERSION = "1.0.0-win"
+APP_VERSION = "1.1.0-win"
 DEFAULT_SOCKS_PORT = 10808
 DEFAULT_CONTROLLER_PORT = 19090
 

@@ -1,7 +1,12 @@
 from __future__ import annotations
 
 import ctypes
-import winreg
+import sys
+
+try:
+    import winreg
+except ImportError:  # non-Windows (Linux CI / smoke tests)
+    winreg = None  # type: ignore[assignment]
 
 INTERNET_SETTINGS_KEY = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings"
 INTERNET_OPTION_SETTINGS_CHANGED = 39
@@ -33,6 +38,8 @@ class SystemProxyController:
         return self._active
 
     def enable(self, host: str, port: int, bypass_local: bool = True) -> None:
+        if winreg is None:
+            raise OSError('Windows system proxy is not available on this platform')
         with winreg.OpenKey(
             winreg.HKEY_CURRENT_USER,
             INTERNET_SETTINGS_KEY,
@@ -51,7 +58,7 @@ class SystemProxyController:
         _notify_wininet()
 
     def disable(self) -> None:
-        if not self._active:
+        if winreg is None or not self._active:
             return
         try:
             with winreg.OpenKey(
@@ -85,7 +92,7 @@ class SystemProxyController:
             _notify_wininet()
 
     @staticmethod
-    def _read_value(key: winreg.HKEYType, name: str):
+    def _read_value(key, name: str):
         try:
             val, _ = winreg.QueryValueEx(key, name)
             return val
@@ -93,7 +100,7 @@ class SystemProxyController:
             return None
 
     @staticmethod
-    def _delete_value(key: winreg.HKEYType, name: str) -> None:
+    def _delete_value(key, name: str) -> None:
         try:
             winreg.DeleteValue(key, name)
         except FileNotFoundError:

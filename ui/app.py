@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import ctypes
+import math
 import queue
+import sys
 import threading
 import time
 import tkinter as tk
 import webbrowser
+from pathlib import Path
 from tkinter import messagebox, ttk
 
 import requests
@@ -25,18 +28,66 @@ from core.singbox import SingBoxRunner
 from core.storage import TokenStore
 from core.sysproxy import SystemProxyController
 
-# Modern FoxyVPN dark palette
-BG = "#121218"
-SURFACE = "#1C1C26"
-SURFACE_ALT = "#252534"
-BORDER = "#2F2F42"
-TEXT = "#F4F4F8"
-MUTED = "#9898B0"
+# FoxyVPN "midnight fox" palette: deep violet surfaces, fox-orange accents.
+BG = "#0F0E1A"
+SURFACE = "#1A1828"
+SURFACE_ALT = "#262238"
+BORDER = "#383153"
+TEXT = "#F6F3FF"
+MUTED = "#A79FC4"
 ACCENT = "#FF6A2A"
-ACCENT_HOVER = "#FF824A"
-SUCCESS = "#22C55E"
-WARNING = "#F59E0B"
-DANGER = "#EF4444"
+ACCENT_HOVER = "#FF8A4A"
+ACCENT_DEEP = "#E04810"
+PURPLE = "#7C4DFF"
+PINK = "#FF7A9C"
+CREAM = "#FFF1E0"
+SUCCESS = "#2EE59D"
+WARNING = "#FFB020"
+DANGER = "#FF4D6D"
+
+
+def _resource_path(*parts: str) -> Path:
+    """Bundled asset path (PyInstaller onefile extracts to _MEIPASS)."""
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+    return base.joinpath(*parts)
+
+
+def _draw_fox_logo(canvas: tk.Canvas, size: int = 56) -> None:
+    """Draw the geometric fox-head logo on a canvas (no image file needed).
+
+    Mirrors tools/make_logo.py, which generates the .ico/.png used for the
+    executable icon and header image when the bundled PNG is available.
+    """
+    u = size / 1024.0
+
+    def poly(points, fill):
+        canvas.create_polygon(
+            [c * u for pt in points for c in pt], fill=fill, outline=""
+        )
+
+    # Rounded-square backdrop
+    canvas.create_rectangle(0, 0, size, size, fill="#241840", outline="")
+    # Ears
+    poly([(238, 128), (452, 356), (272, 452)], ACCENT_DEEP)
+    poly([(786, 128), (572, 356), (752, 452)], ACCENT_DEEP)
+    poly([(292, 224), (408, 348), (322, 398)], PURPLE)
+    poly([(732, 224), (616, 348), (702, 398)], PURPLE)
+    # Face facets
+    poly([(272, 392), (752, 392), (700, 612), (512, 892), (324, 612)], ACCENT)
+    poly([(360, 372), (664, 372), (512, 560)], "#FF9E45")
+    poly([(272, 392), (360, 372), (512, 560), (324, 612)], ACCENT_DEEP)
+    poly([(752, 392), (664, 372), (512, 560), (700, 612)], ACCENT_DEEP)
+    # Cream cheeks + nose bridge
+    poly([(324, 612), (512, 560), (512, 892)], CREAM)
+    poly([(700, 612), (512, 560), (512, 892)], "#F5D6B6")
+    poly([(452, 548), (572, 548), (512, 768)], ACCENT)
+    # Eyes + nose
+    for ex, flip in ((404, 1), (620, -1)):
+        poly(
+            [(ex - 62 * flip, 512), (ex, 478), (ex + 62 * flip, 512), (ex, 540)],
+            "#1A1226",
+        )
+    poly([(462, 756), (562, 756), (512, 824)], "#1A1226")
 
 
 def _is_admin() -> bool:
@@ -68,8 +119,8 @@ class FoxyVpnApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title(f"{APP_NAME} for Windows")
-        self.root.geometry("460x720")
-        self.root.minsize(430, 660)
+        self.root.geometry("470x800")
+        self.root.minsize(440, 720)
         self.root.configure(bg=BG)
 
         # Core services
@@ -153,28 +204,68 @@ class FoxyVpnApp:
         )
 
     def _build_ui(self) -> None:
-        # Header
-        header = tk.Frame(self.root, bg=SURFACE, height=60)
+        # Header with fox logo + orange→purple gradient stripe
+        header = tk.Frame(self.root, bg=SURFACE, height=76)
         header.pack(fill="x", side="top")
         header.pack_propagate(False)
 
         brand = tk.Frame(header, bg=SURFACE)
-        brand.pack(side="left", padx=16, pady=10)
-        tk.Label(
-            brand, text="●", font=("Segoe UI", 16), bg=SURFACE, fg=ACCENT
-        ).pack(side="left", padx=(0, 6))
+        brand.pack(side="left", padx=14, pady=9)
+
+        self._logo_image = None
+        logo_png = _resource_path("assets", "logo.png")
+        if logo_png.is_file():
+            try:
+                img = tk.PhotoImage(file=str(logo_png))
+                factor = max(1, img.width() // 56)
+                self._logo_image = img.subsample(factor, factor)
+                self.root.iconphoto(True, img.subsample(4, 4))
+            except Exception:
+                self._logo_image = None
+        if self._logo_image is not None:
+            tk.Label(brand, image=self._logo_image, bg=SURFACE).pack(
+                side="left", padx=(0, 10)
+            )
+        else:
+            logo_canvas = tk.Canvas(
+                brand, width=56, height=56, bg=SURFACE, highlightthickness=0
+            )
+            logo_canvas.pack(side="left", padx=(0, 10))
+            _draw_fox_logo(logo_canvas, 56)
+
         title_box = tk.Frame(brand, bg=SURFACE)
         title_box.pack(side="left")
         tk.Label(
-            title_box, text="FoxyVPN", font=("Segoe UI", 14, "bold"), bg=SURFACE, fg=TEXT
+            title_box, text="FoxyVPN", font=("Segoe UI", 17, "bold"), bg=SURFACE, fg=TEXT
         ).pack(anchor="w")
         tk.Label(
             title_box,
-            text=f"Windows Edition • v{APP_VERSION}",
+            text=f"Fast • Private • v{APP_VERSION}",
             font=("Segoe UI", 8),
             bg=SURFACE,
-            fg=MUTED,
+            fg=ACCENT,
         ).pack(anchor="w")
+
+        stripe = tk.Canvas(self.root, height=3, bg=BG, highlightthickness=0)
+        stripe.pack(fill="x", side="top")
+
+        def _paint_stripe(event=None):
+            stripe.delete("all")
+            w = max(stripe.winfo_width(), 2)
+            steps = 48
+            c1 = (255, 106, 42)
+            c2 = (124, 77, 255)
+            for i in range(steps):
+                t = i / steps
+                col = "#%02x%02x%02x" % tuple(
+                    int(c1[j] + (c2[j] - c1[j]) * t) for j in range(3)
+                )
+                stripe.create_rectangle(
+                    w * i / steps, 0, w * (i + 1) / steps + 1, 3,
+                    fill=col, outline="",
+                )
+
+        stripe.bind("<Configure>", _paint_stripe)
 
         self.account_badge = tk.Label(
             header,
@@ -185,7 +276,7 @@ class FoxyVpnApp:
             padx=10,
             pady=4,
         )
-        self.account_badge.pack(side="right", padx=16)
+        self.account_badge.pack(side="right", padx=16, pady=24)
 
         # Notebook tabs
         self.notebook = ttk.Notebook(self.root)
@@ -196,10 +287,10 @@ class FoxyVpnApp:
         self.tab_settings = tk.Frame(self.notebook, bg=BG)
         self.tab_logs = tk.Frame(self.notebook, bg=BG)
 
-        self.notebook.add(self.tab_home, text="  Connect  ")
-        self.notebook.add(self.tab_account, text="  Account  ")
-        self.notebook.add(self.tab_settings, text="  Settings  ")
-        self.notebook.add(self.tab_logs, text="  Logs  ")
+        self.notebook.add(self.tab_home, text="  ⚡ Connect  ")
+        self.notebook.add(self.tab_account, text="  🦊 Account  ")
+        self.notebook.add(self.tab_settings, text="  ⚙ Settings  ")
+        self.notebook.add(self.tab_logs, text="  ☰ Logs  ")
 
         self._build_home_tab()
         self._build_account_tab()
@@ -212,9 +303,9 @@ class FoxyVpnApp:
 
         # Power button canvas
         self.power_canvas = tk.Canvas(
-            tab, width=176, height=176, bg=BG, highlightthickness=0, cursor="hand2"
+            tab, width=196, height=196, bg=BG, highlightthickness=0, cursor="hand2"
         )
-        self.power_canvas.pack(pady=(22, 10))
+        self.power_canvas.pack(pady=(18, 8))
         self.power_canvas.bind("<Button-1>", lambda _e: self._toggle_connection())
         self._draw_power_button()
 
@@ -384,11 +475,23 @@ class FoxyVpnApp:
             btn_color = SURFACE
             icon_color = ACCENT
 
-        c.create_oval(10, 10, 166, 166, fill=glow_color, outline="")
-        c.create_oval(22, 22, 154, 154, fill=btn_color, outline=ring_color, width=4)
+        cx = cy = 98
+        # Layered glow rings + tick marks around the button
+        c.create_oval(4, 4, 192, 192, fill=glow_color, outline="")
+        c.create_oval(16, 16, 180, 180, outline=ring_color, width=1)
+        for deg in range(0, 360, 15):
+            rad = math.radians(deg)
+            r1, r2 = (86, 92) if deg % 90 else (82, 92)
+            c.create_line(
+                cx + r1 * math.cos(rad), cy + r1 * math.sin(rad),
+                cx + r2 * math.cos(rad), cy + r2 * math.sin(rad),
+                fill=ring_color, width=2,
+            )
+        c.create_oval(28, 28, 168, 168, fill=btn_color, outline=ring_color, width=4)
+        c.create_oval(40, 40, 156, 156, outline=BORDER, width=1)
         # Power symbol arc + vertical bar
-        c.create_arc(58, 58, 118, 118, start=125, extent=290, style="arc", outline=icon_color, width=5)
-        c.create_line(88, 50, 88, 86, fill=icon_color, width=5, capstyle="round")
+        c.create_arc(64, 64, 132, 132, start=125, extent=290, style="arc", outline=icon_color, width=6)
+        c.create_line(98, 54, 98, 96, fill=icon_color, width=6, capstyle="round")
 
     # ---------------- ACCOUNT TAB ----------------
     def _build_account_tab(self) -> None:
@@ -1008,7 +1111,8 @@ class FoxyVpnApp:
 
     def _set_state(self, state: str, status_text: str, sub_text: str = "") -> None:
         self.state = state
-        self.status_label.configure(text=status_text)
+        colour = {"connected": SUCCESS, "connecting": WARNING}.get(state, TEXT)
+        self.status_label.configure(text=status_text, fg=colour)
         self.substatus_label.configure(text=sub_text)
         self._draw_power_button()
 

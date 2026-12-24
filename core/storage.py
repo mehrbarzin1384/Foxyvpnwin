@@ -2,7 +2,12 @@ from __future__ import annotations
 
 import base64
 import ctypes
-import ctypes.wintypes
+import sys
+
+try:
+    import ctypes.wintypes as _wintypes
+except Exception:  # non-Windows (Linux CI / smoke tests)
+    _wintypes = None  # type: ignore[assignment]
 import json
 import threading
 import time
@@ -11,14 +16,21 @@ from dataclasses import asdict, dataclass
 from core.config import get_app_data_dir
 
 
-class _DATA_BLOB(ctypes.Structure):
-    _fields_ = [
-        ("cbData", ctypes.wintypes.DWORD),
-        ("pbData", ctypes.POINTER(ctypes.c_char)),
-    ]
+if _wintypes is not None:
+    class _DATA_BLOB(ctypes.Structure):
+        _fields_ = [
+            ("cbData", _wintypes.DWORD),
+            ("pbData", ctypes.POINTER(ctypes.c_char)),
+        ]
+else:  # placeholder so the module imports on non-Windows; DPAPI calls raise
+    class _DATA_BLOB:  # type: ignore[no-redef]
+        def __init__(self, *args):
+            raise OSError("Windows DPAPI is not available on this platform")
 
 
 def _dpapi_protect(data: bytes) -> bytes:
+    if sys.platform != 'win32':
+        raise OSError('Windows DPAPI is not available on this platform')
     crypt32 = ctypes.windll.crypt32
     kernel32 = ctypes.windll.kernel32
     in_blob = _DATA_BLOB(len(data), ctypes.create_string_buffer(data, len(data)))
@@ -34,6 +46,8 @@ def _dpapi_protect(data: bytes) -> bytes:
 
 
 def _dpapi_unprotect(data: bytes) -> bytes:
+    if sys.platform != 'win32':
+        raise OSError('Windows DPAPI is not available on this platform')
     crypt32 = ctypes.windll.crypt32
     kernel32 = ctypes.windll.kernel32
     in_blob = _DATA_BLOB(len(data), ctypes.create_string_buffer(data, len(data)))

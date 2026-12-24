@@ -24,8 +24,8 @@ FoxyVPN lets you route Windows traffic through Firefox VPN without installing th
 
 ### 1. Get the executable
 
-**Option A — Portable single-file (recommended for sharing):**
-Download the latest `FoxyVPN_Portable.exe` from the [Releases](https://github.com/mehrbarzin1384/Foxyvpnwin/releases) page and run it. This is a **single self-contained file** — no Python, no installation, no extra files needed. `sing-box` is bundled inside it.
+**Option A — Portable single-file (recommended):**
+Download **[FoxyVPN_Portable.exe](https://github.com/mehrbarzin1384/Foxyvpnwin/releases/download/portable-latest/FoxyVPN_Portable.exe)** and run it. This is a **single self-contained file** — no Python, no installation, no extra files needed. `sing-box` and the fox logo are bundled inside it. It is built and smoke-tested automatically by [GitHub Actions](.github/workflows/build-portable.yml) on every push to `main` and published to the [portable-latest release](https://github.com/mehrbarzin1384/Foxyvpnwin/releases/tag/portable-latest) with a SHA256 checksum file.
 
 **Option B — Pre-built folder:**
 Download the latest `FoxyVPN.exe` from the [Releases](https://github.com/mehrbarzin1384/Foxyvpnwin/releases) page and run it (keep the `_internal` folder next to it).
@@ -36,21 +36,22 @@ Download the latest `FoxyVPN.exe` from the [Releases](https://github.com/mehrbar
 git clone https://github.com/mehrbarzin1384/Foxyvpnwin.git
 cd Foxyvpnwin
 
-# Install Python dependencies
-pip install -r requirements.txt   # (if a requirements file is added)
+# Install Python + build dependencies
+pip install -r requirements-dev.txt
 
-# Download sing-box.exe (official binary) and place it in bin\sing-box.exe, then:
-python build_exe.py
+# Download sing-box.exe (official binary, v1.14.11 windows-amd64 zip)
+# and place sing-box.exe (+ libcronet.dll from the same zip) in bin\, then:
+python build_exe.py --portable   # single-file -> dist\FoxyVPN_Portable.exe
+python build_exe.py              # folder build -> dist\FoxyVPN\FoxyVPN.exe
 ```
-This packages `dist\FoxyVPN\FoxyVPN.exe` with the bundled `bin\sing-box.exe`.
+The fox logo (`assets/logo.png` / `assets/logo.ico`) is generated from code
+by `tools/make_logo.py` during the build — no binary assets are committed.
 
-To build the **portable single-file** executable instead:
+Verify a build (also run automatically in CI):
 ```powershell
-python -m PyInstaller --noconfirm --onefile --windowed --name FoxyVPN_Portable ^
-  --add-binary "bin\sing-box.exe;bin" --paths "." --distpath Portable ^
-  --workpath build_portable --specpath "." main.py
+.\dist\FoxyVPN_Portable.exe --version
+.\dist\FoxyVPN_Portable.exe --smoke-test   # imports + bundled sing-box check
 ```
-This produces `Portable\FoxyVPN_Portable.exe`.
 
 > ⚠️ `bin\sing-box.exe` is **not** included in this repository (binary). Download the official `sing-box` Windows executable and place it at `bin\sing-box.exe` before building or running from source.
 
@@ -80,8 +81,11 @@ Your system traffic is now routed through Firefox VPN. Check the **Logs** tab fo
 ```
 Foxyvpnwin/
 ├── main.py                  # Application entry point (Tkinter UI)
-├── build_exe.py             # PyInstaller build script for standalone .exe
-├── FoxyVPN.spec             # PyInstaller spec file
+├── build_exe.py             # PyInstaller build (--portable for single-file)
+├── requirements.txt         # Runtime deps (requests)
+├── requirements-dev.txt     # Build deps (pyinstaller, pillow)
+├── tools/make_logo.py       # Generates the fox logo PNG/ICO at build time
+├── .github/workflows/build-portable.yml  # CI: build + test + release EXE
 ├── README.md                # This file
 ├── bin/
 │   └── sing-box.exe         # Official sing-box binary (NOT in repo; download separately)
@@ -97,7 +101,7 @@ Foxyvpnwin/
 │   └── browser_login.py     # Automated Firefox sign-in browser helper
 ├── ui/
 │   ├── __init__.py
-│   └── app.py               # Tkinter dark-theme UI (Connect, Account, Settings, Logs)
+│   └── app.py               # Tkinter UI: midnight-violet theme, fox logo, glowing power button
 └── dist/                    # Built output (gitignored)
 ```
 
@@ -106,7 +110,7 @@ Foxyvpnwin/
 - Windows 10 / 11
 - Python 3.9+ (for running from source)
 - `sing-box` official Windows executable (`bin\sing-box.exe`)
-- Python packages: `requests`, `pyinstaller` (for building)
+- Python packages: `requests` (runtime); `pyinstaller` + `pillow` (building only, see `requirements-dev.txt`)
 
 ## Security & Privacy
 
