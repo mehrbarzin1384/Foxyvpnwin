@@ -1,0 +1,22 @@
+# Binaries (not committed - download sing-box.exe separately)
+bin/*.exe
+bin/*.dll
+
+# Build output
+build/
+dist/
+*.spec
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.so
+
+# OS
+Thumbs.db
+Desktop.ini
+.env
+*.log
