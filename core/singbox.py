@@ -153,6 +153,9 @@ def build_singbox_config(
         "tls": tls_cfg,
     }
 
+    # NOTE: outbound domain_strategy is a FATAL legacy option in
+    # sing-box 1.14; the resolve route rule below does the job instead.
+
     outbounds: list[dict] = [
         {"type": "direct", "tag": "direct-out"},
     ]
@@ -188,6 +191,12 @@ def build_singbox_config(
             local_cidrs.extend(LOCAL_NET_IPV6)
         if local_cidrs:
             rules.append({"ip_cidr": local_cidrs, "outbound": "direct-out"})
+    if dns_strategy in ("ipv4_only", "prefer_ipv4", "ipv6_only"):
+        # Resolve the *target* locally with the chosen strategy; otherwise the
+        # Fastly endpoint resolves CONNECT hostnames itself and may return an
+        # IPv6-only exit even when the user asked for IPv4 (seen in the wild:
+        # exit verified as IPv6 while ip_mode was prefer_ipv4).
+        rules.append({"action": "resolve", "strategy": dns_strategy})
     if not has_ipv6:
         rules.append({"ip_version": 6, "action": "reject"})
     if not has_ipv4:

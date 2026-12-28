@@ -12,7 +12,7 @@ from urllib.parse import quote
 import requests
 
 APP_NAME = "FoxyVPN"
-APP_VERSION = "1.1.0-win"
+APP_VERSION = "1.2.0-win"
 DEFAULT_SOCKS_PORT = 10808
 DEFAULT_CONTROLLER_PORT = 19090
 
@@ -68,6 +68,7 @@ class Endpoints:
     )
     product_details: str = "https://product-details.mozilla.org/1.0/firefox_versions.json"
     exit_check: str = "https://www.cloudflare.com/cdn-cgi/trace"
+    exit_check_ipv4: str = "https://api4.ipify.org?format=json"
     latency_probe: str = "https://www.gstatic.com/generate_204"
 
 
@@ -232,7 +233,7 @@ class AppSettings:
     socks_port: int = DEFAULT_SOCKS_PORT
     socks_bind_address: str = "127.0.0.1"
     http_version: int = 2  # 1 or 2
-    ip_mode: str = "prefer_ipv4"  # dual | prefer_ipv4 | ipv4_only | ipv6_only
+    ip_mode: str = "ipv4_only"  # dual | prefer_ipv4 | ipv4_only | ipv6_only
     dns_provider: str = "cloudflare"  # system | cloudflare | google | quad9 | custom
     custom_doh_url: str = ""
     bypass_local_network: bool = True

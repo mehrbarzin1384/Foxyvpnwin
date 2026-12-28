@@ -22,6 +22,7 @@ from core.servers import (
     ServerListClient,
     VpnCountry,
     candidates_for_city,
+    fallback_candidates,
     tcp_ping_ms,
 )
 from core.singbox import SingBoxRunner
@@ -844,6 +845,13 @@ class FoxyVpnApp:
     # ---------------- BOOTSTRAP / SERVERS ----------------
     def _bootstrap(self) -> None:
         self._enqueue_log("Starting FoxyVPN for Windows…")
+        try:
+            if self.sysproxy.restore_stale():
+                self._enqueue_log(
+                    "Restored Windows proxy settings left by a previous session."
+                )
+        except Exception:
+            pass
         if self.remote_config.refresh():
             self._enqueue_log(f"Remote config updated (v{self.remote_config.current.version}).")
         if not self.countries or not self.server_client.has_fresh_cache():
@@ -1135,10 +1143,16 @@ class FoxyVpnApp:
         if not cand:
             messagebox.showwarning("No Server", "Please wait for the server list to load.")
             return
+        cands = fallback_candidates(
+            self.countries,
+            cand.country_code,
+            self.settings_mgr.settings.selected_city_code,
+            limit=8,
+        ) or [cand]
 
         self._stop_event.clear()
         self._set_state("connecting", "Connecting…", f"{cand.country_name} • {cand.city_name}")
-        threading.Thread(target=self._connect_worker, args=(cand,), daemon=True).start()
+        threading.Thread(target=self._connect_worker, args=(cands,), daemon=True).start()
 
     def _acquire_proxy_pass(self):
         auth = self.fxa.ensure_fresh_token()
@@ -1153,42 +1167,100 @@ class FoxyVpnApp:
                 self.guardian.activate_guardian(auth.access_token)
                 return self.guardian.fetch_proxy_pass(auth.access_token)
 
-    def _connect_worker(self, cand: ProxyCandidate) -> None:
+    def _verify_exit(self, timeout: float = 12.0) -> str:
+        """Prove traffic really exits via the tunnel; return display string.
+
+        v1.1.0 declared "Connected" as soon as sing-box started and only
+        logged a skipped check on failure, so a dead endpoint looked fine.
+        """
+        s = self.settings_mgr.settings
+        proxy_url = f"http://{s.socks_bind_address}:{s.socks_port}"
+        proxies = {"http": proxy_url, "https": proxy_url}
+        errors: list[str] = []
+        # IPv4 first: an IPv6-only exit breaks IPv4-only sites/apps.
+        for url in (
+            self.remote_config.current.endpoints.exit_check_ipv4,
+            self.remote_config.current.endpoints.exit_check,
+        ):
+            try:
+                resp = requests.get(url, proxies=proxies, timeout=timeout)
+                if resp.status_code != 200:
+                    errors.append(f"{url} HTTP {resp.status_code}")
+                    continue
+                text = resp.text.strip()
+                if text.startswith("{"):
+                    ip = str(resp.json().get("ip") or "").strip()
+                    if ip:
+                        return ip
+                ip = loc = ""
+                for line in text.splitlines():
+                    if line.startswith("ip="):
+                        ip = line.split("=", 1)[1].strip()
+                    elif line.startswith("loc="):
+                        loc = line.split("=", 1)[1].strip()
+                if ip:
+                    return f"{ip}" + (f" ({loc})" if loc else "")
+                errors.append(f"{url}: no ip in response")
+            except Exception as exc:
+                errors.append(f"{url}: {exc}")
+        raise RuntimeError("exit check failed (" + "; ".join(errors) + ")")
+
+    def _connect_worker(self, cands: list[ProxyCandidate]) -> None:
         try:
-            self._enqueue_log(f"Connecting to {cand.country_name} / {cand.city_name} ({cand.host}:{cand.port})")
             p = self._acquire_proxy_pass()
             self._quota_max = p.quota_max
             self._quota_remaining = p.quota_remaining
             self._active_pass_exp = p.expires_at_epoch_seconds
-            self._active_candidate = cand
             self.root.after(0, self._update_quota_ui)
-
             s = self.settings_mgr.settings
-            self.runner.start(cand, s, p.token)
+            last_error: Exception | None = None
 
-            if s.mode == "system_proxy":
-                self.sysproxy.enable(s.socks_bind_address, s.socks_port, s.bypass_local_network)
-                self._enqueue_log(f"Windows system proxy enabled -> {s.socks_bind_address}:{s.socks_port}")
+            for attempt, cand in enumerate(cands, 1):
+                if self._stop_event.is_set():
+                    return
+                self._enqueue_log(
+                    f"Connecting to {cand.country_name} / {cand.city_name} "
+                    f"({cand.host}:{cand.port}) attempt {attempt}/{len(cands)}"
+                )
+                try:
+                    self.runner.start(cand, s, p.token)
+                    # Verify BEFORE touching the Windows system proxy, so a
+                    # dead endpoint never breaks the whole machine's network.
+                    display = self._verify_exit()
+                except Exception as exc:
+                    last_error = exc
+                    self._enqueue_log(f"Server {cand.host} failed: {exc}")
+                    self.runner.stop()
+                    continue
 
-            mode_label = {
-                "system_proxy": f"System Proxy • {s.socks_bind_address}:{s.socks_port}",
-                "proxy_only": f"Local Proxy • {s.socks_bind_address}:{s.socks_port}",
-                "tun": "Full VPN (TUN)",
-            }.get(s.mode, s.mode)
+                self._active_candidate = cand
+                if s.mode == "system_proxy":
+                    self.sysproxy.enable(s.socks_bind_address, s.socks_port, s.bypass_local_network)
+                    self._enqueue_log(f"Windows system proxy enabled -> {s.socks_bind_address}:{s.socks_port}")
+                mode_label = {
+                    "system_proxy": f"System Proxy • {s.socks_bind_address}:{s.socks_port}",
+                    "proxy_only": f"Local Proxy • {s.socks_bind_address}:{s.socks_port}",
+                    "tun": "Full VPN (TUN)",
+                }.get(s.mode, s.mode)
+                self._enqueue_log(f"Exit IP verified: {display}")
+                self.root.after(0, lambda d=display: self.lbl_ip.configure(text=d))
+                self.root.after(
+                    0,
+                    lambda c=cand, m=mode_label: self._set_state(
+                        "connected", "Connected", f"{c.country_name} ({c.city_name}) • {m}"
+                    ),
+                )
+                self._traffic_thread = threading.Thread(target=self._traffic_loop, daemon=True)
+                self._traffic_thread.start()
+                self._renew_thread = threading.Thread(target=self._renew_loop, daemon=True)
+                self._renew_thread.start()
+                threading.Thread(target=self._watchdog_loop, daemon=True).start()
+                return
 
-            self.root.after(
-                0,
-                lambda: self._set_state(
-                    "connected", "Connected", f"{cand.country_name} ({cand.city_name}) • {mode_label}"
-                ),
+            raise RuntimeError(
+                f"All {len(cands)} servers failed. Last error: {last_error}"
             )
-            self._traffic_thread = threading.Thread(target=self._traffic_loop, daemon=True)
-            self._traffic_thread.start()
-            threading.Thread(target=self._check_exit_ip, daemon=True).start()
-            self._renew_thread = threading.Thread(target=self._renew_loop, daemon=True)
-            self._renew_thread.start()
-
-        except (QuotaExceededError, GuardianError, FxaError, Exception) as exc:
+        except Exception as exc:
             msg = str(exc)
             self._enqueue_log(f"Connection failed: {msg}")
             self.sysproxy.disable()
@@ -1196,6 +1268,40 @@ class FoxyVpnApp:
             self.root.after(
                 0, lambda m=msg: self._set_state("disconnected", "Connection Failed", m[:70])
             )
+
+    def _watchdog_loop(self) -> None:
+        """Detect a silently dead tunnel and reconnect to the next server."""
+        failures = 0
+        while not self._stop_event.wait(45):
+            if self.state != "connected" or not self._active_candidate:
+                return
+            ok = self.runner.is_running
+            if ok:
+                try:
+                    self._verify_exit(timeout=8)
+                except Exception as exc:
+                    ok = False
+                    self._enqueue_log(f"Health check failed: {exc}")
+            if ok:
+                failures = 0
+                continue
+            failures += 1
+            if failures < 2:
+                continue
+            self._enqueue_log("Connection lost — reconnecting…")
+            self.sysproxy.disable()
+            self.runner.stop()
+            cand = self._active_candidate
+            cands = fallback_candidates(
+                self.countries, cand.country_code, "", limit=8
+            )
+            # Try other servers first this time.
+            cands = [c for c in cands if c.host != cand.host] + [cand]
+            self.root.after(
+                0, lambda: self._set_state("connecting", "Reconnecting…", "")
+            )
+            self._connect_worker(cands)
+            return
 
     def _disconnect(self) -> None:
         self._stop_event.set()
@@ -1226,32 +1332,21 @@ class FoxyVpnApp:
             self._stop_event.wait(1.0)
 
     def _check_exit_ip(self) -> None:
-        s = self.settings_mgr.settings
-        proxy_url = f"http://{s.socks_bind_address}:{s.socks_port}"
         try:
-            resp = requests.get(
-                self.remote_config.current.endpoints.exit_check,
-                proxies={"http": proxy_url, "https": proxy_url},
-                timeout=10,
-            )
-            ip = "—"
-            loc = ""
-            for line in resp.text.splitlines():
-                if line.startswith("ip="):
-                    ip = line.split("=", 1)[1].strip()
-                elif line.startswith("loc="):
-                    loc = line.split("=", 1)[1].strip()
-            display = f"{ip}" + (f" ({loc})" if loc else "")
+            display = self._verify_exit()
             self.root.after(0, lambda: self.lbl_ip.configure(text=display))
             self._enqueue_log(f"Exit IP verified: {display}")
         except Exception as exc:
-            self._enqueue_log(f"Exit IP check skipped: {exc}")
+            self._enqueue_log(f"Exit IP check failed: {exc}")
 
     def _renew_loop(self) -> None:
         while not self._stop_event.is_set():
             now = int(time.time())
             exp = self._active_pass_exp
-            sleep_for = max(60, (exp - now - 90)) if exp else 240
+            # Unknown expiry: renew on a long cadence. The old 240s
+            # fallback restarted sing-box every 4 minutes, dropping
+            # every live connection each time.
+            sleep_for = max(60, (exp - now - 90)) if exp else 1200
             if self._stop_event.wait(sleep_for):
                 return
             if not self._active_candidate or self.state != "connected":

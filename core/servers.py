@@ -206,3 +206,29 @@ class ServerListClient:
                         city_map[c.code].servers.extend(c.servers)
 
         return sorted(by_code.values(), key=lambda c: c.name.lower())
+
+
+def fallback_candidates(
+    countries: list[VpnCountry], country_code: str, city_code: str = "", limit: int = 8
+) -> list[ProxyCandidate]:
+    """Ordered connect attempts: chosen city, chosen country, then others.
+
+    Mozilla's list now has roughly one server per country, so a single dead
+    endpoint must not end the connect attempt (the v1.1.0 behaviour).
+    """
+    ordered: list[ProxyCandidate] = []
+    seen: set[tuple[str, int]] = set()
+
+    def add(cands: list[ProxyCandidate]) -> None:
+        for c in cands:
+            key = (c.host, c.port)
+            if key not in seen:
+                seen.add(key)
+                ordered.append(c)
+
+    add(candidates_for_city(countries, country_code, city_code))
+    add(candidates_for_country(countries, country_code))
+    for country in countries:
+        if country.code != country_code.upper():
+            add(candidates_for_country(countries, country.code))
+    return ordered[:limit]

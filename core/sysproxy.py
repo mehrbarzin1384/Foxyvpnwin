@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import sys
+from pathlib import Path
 
 try:
     import winreg
@@ -25,13 +27,82 @@ def _notify_wininet() -> None:
 
 
 class SystemProxyController:
-    """Safely enables/disables Windows WinINet system proxy and restores prior settings."""
+    """Safely enables/disables Windows WinINet system proxy and restores prior settings.
 
-    def __init__(self) -> None:
+    Prior settings are also persisted to a marker file so a crash/kill while
+    connected does not leave Windows pointing at a dead 127.0.0.1 proxy
+    (which looks exactly like "the VPN no longer connects"): the next launch
+    restores them via restore_stale().
+    """
+
+    def __init__(self, marker_file: Path | None = None) -> None:
         self._active = False
         self._prev_enable: int | None = None
         self._prev_server: str | None = None
         self._prev_override: str | None = None
+        if marker_file is None:
+            try:
+                from core.config import get_app_data_dir
+
+                marker_file = get_app_data_dir() / "sysproxy_marker.json"
+            except Exception:
+                marker_file = None
+        self._marker_file = marker_file
+
+    def _write_marker(self, host: str, port: int) -> None:
+        if not self._marker_file:
+            return
+        try:
+            self._marker_file.write_text(
+                json.dumps(
+                    {
+                        "proxy_server": f"{host}:{port}",
+                        "prev_enable": self._prev_enable,
+                        "prev_server": self._prev_server,
+                        "prev_override": self._prev_override,
+                    }
+                ),
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
+
+    def _clear_marker(self) -> None:
+        if self._marker_file:
+            try:
+                self._marker_file.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+    def restore_stale(self) -> bool:
+        """Restore proxy settings left behind by a crashed previous run."""
+        if winreg is None or not self._marker_file or not self._marker_file.is_file():
+            return False
+        try:
+            marker = json.loads(self._marker_file.read_text(encoding="utf-8"))
+        except Exception:
+            self._clear_marker()
+            return False
+        try:
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                INTERNET_SETTINGS_KEY,
+                0,
+                winreg.KEY_READ | winreg.KEY_WRITE,
+            ) as key:
+                current = self._read_value(key, "ProxyServer")
+                if current != marker.get("proxy_server"):
+                    # User/app changed it since; do not clobber.
+                    self._clear_marker()
+                    return False
+                self._prev_enable = marker.get("prev_enable")
+                self._prev_server = marker.get("prev_server")
+                self._prev_override = marker.get("prev_override")
+                self._active = True
+            self.disable()
+            return True
+        except Exception:
+            return False
 
     @property
     def is_active(self) -> bool:
@@ -55,6 +126,7 @@ class SystemProxyController:
             if bypass_local:
                 winreg.SetValueEx(key, "ProxyOverride", 0, winreg.REG_SZ, DEFAULT_BYPASS)
         self._active = True
+        self._write_marker(host, port)
         _notify_wininet()
 
     def disable(self) -> None:
@@ -89,6 +161,7 @@ class SystemProxyController:
             self._prev_enable = None
             self._prev_server = None
             self._prev_override = None
+            self._clear_marker()
             _notify_wininet()
 
     @staticmethod

@@ -15,8 +15,12 @@ FoxyVPN lets you route Windows traffic through Firefox VPN without installing th
 - **Mozilla Remote Settings Server List** — Country/City picker with TCP latency ping.
 - **Censorship Resistance** — uTLS fingerprinting, TLS Fragment (`record` / `packet` / `combined`), Custom Edge IP/Host, Custom SNI, DoH DNS, LAN bypass.
 - **Live Traffic Monitor & Exit IP Check** — upload/download speeds and verified exit IP.
+- **Verified Connect + Server Fallback (v1.2.0)** — the tunnel must prove traffic exits (IPv4 first) before "Connected" is shown or the Windows proxy is touched; dead endpoints automatically fall through to the next server/country, and a health watchdog reconnects if the tunnel silently dies.
+- **Crash-Safe System Proxy (v1.2.0)** — prior proxy settings are persisted, so a crash while connected no longer leaves Windows pointing at a dead local proxy; the next launch restores them.
 
+## Screenshots
 
+*(Add screenshots of the Connect / Account / Settings tabs here.)*
 
 ## Quick Start
 
